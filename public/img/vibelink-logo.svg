@@ -1,0 +1,14 @@
+<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="vibeGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00a884"/>
+      <stop offset="100%" stop-color="#6b5bff"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="56" fill="url(#vibeGradient)" opacity="0.9"/>
+  <path d="M36 40c0-6.627 5.373-12 12-12h24c6.627 0 12 5.373 12 12v20c0 6.627-5.373 12-12 12h-7l-13 12v-12h-4c-6.627 0-12-5.373-12-12V40z" fill="#fff" opacity="0.95"/>
+  <circle cx="48" cy="58" r="4" fill="#00a884"/>
+  <circle cx="60" cy="58" r="4" fill="#00a884"/>
+  <circle cx="72" cy="58" r="4" fill="#00a884"/>
+</svg>
+
