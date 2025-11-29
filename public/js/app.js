@@ -233,10 +233,19 @@ const api = {
             headers
         });
         
-        const data = await response.json();
+        let data;
+        try {
+            data = await response.json();
+        } catch (jsonError) {
+            // If response is not JSON (e.g., HTML error page)
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
         
         if (!response.ok) {
-            throw new Error(data.error || 'Something went wrong');
+            const error = new Error(data.error || `HTTP ${response.status}: Something went wrong`);
+            error.status = response.status;
+            error.statusText = response.statusText;
+            throw error;
         }
         
         return data;
@@ -354,6 +363,60 @@ function formatDuration(seconds) {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+// ==================== Storage Helper Functions ====================
+function saveToStorage(key, value) {
+    try {
+        localStorage.setItem(key, value);
+        console.log('Saved to localStorage:', key);
+        return true;
+    } catch (error) {
+        console.error('Failed to save to localStorage:', error);
+        // Try sessionStorage as fallback
+        try {
+            sessionStorage.setItem(key, value);
+            console.log('Saved to sessionStorage as fallback:', key);
+            return true;
+        } catch (sessionError) {
+            console.error('Failed to save to sessionStorage:', sessionError);
+            return false;
+        }
+    }
+}
+
+function getFromStorage(key) {
+    try {
+        const value = localStorage.getItem(key);
+        if (value !== null) {
+            console.log('Retrieved from localStorage:', key);
+            return value;
+        }
+    } catch (error) {
+        console.error('Failed to read from localStorage:', error);
+    }
+    
+    // Try sessionStorage as fallback
+    try {
+        const value = sessionStorage.getItem(key);
+        if (value !== null) {
+            console.log('Retrieved from sessionStorage as fallback:', key);
+            return value;
+        }
+    } catch (sessionError) {
+        console.error('Failed to read from sessionStorage:', sessionError);
+    }
+    
+    return null;
+}
+
+function removeFromStorage(key) {
+    try {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+    } catch (error) {
+        console.error('Failed to remove from storage:', error);
+    }
+}
+
 // ==================== Auth Functions ====================
 async function login(phone, password) {
     showLoading();
@@ -361,8 +424,15 @@ async function login(phone, password) {
         const data = await api.post('/api/auth/login', { phone, password });
         state.token = data.token;
         state.user = data.user;
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data.user));
+        
+        // Save to storage with error handling
+        const tokenSaved = saveToStorage('token', data.token);
+        const userSaved = saveToStorage('user', JSON.stringify(data.user));
+        
+        if (!tokenSaved || !userSaved) {
+            console.warn('Failed to save authentication data to storage');
+            showToast('Warning: Login data may not persist. Please keep your browser open.', false);
+        }
         
         await initializeApp();
         
@@ -385,8 +455,15 @@ async function register(name, phone, password) {
         const data = await api.post('/api/auth/register', { name, phone, password });
         state.token = data.token;
         state.user = data.user;
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data.user));
+        
+        // Save to storage with error handling
+        const tokenSaved = saveToStorage('token', data.token);
+        const userSaved = saveToStorage('user', JSON.stringify(data.user));
+        
+        if (!tokenSaved || !userSaved) {
+            console.warn('Failed to save authentication data to storage');
+            showToast('Warning: Registration data may not persist. Please keep your browser open.', false);
+        }
         
         await initializeApp();
         showToast('Account created successfully!');
@@ -409,8 +486,8 @@ function logout() {
         state.socket = null;
     }
     
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    removeFromStorage('token');
+    removeFromStorage('user');
     
     elements.authContainer.classList.remove('hidden');
     elements.chatContainer.classList.add('hidden');
@@ -2187,7 +2264,7 @@ async function updateProfile(field, value) {
         const updates = { [field]: value };
         const updatedUser = await api.put('/api/user/profile', updates);
         state.user = { ...state.user, ...updatedUser };
-        localStorage.setItem('user', JSON.stringify(state.user));
+        saveToStorage('user', JSON.stringify(state.user));
         
         if (field === 'name') {
             elements.userName.textContent = value;
@@ -2824,25 +2901,69 @@ async function initializeApp() {
 
 // ==================== Check Authentication ====================
 async function checkAuth() {
-    const token = localStorage.getItem('token');
-    const user = localStorage.getItem('user');
+    const token = getFromStorage('token');
+    const user = getFromStorage('user');
     
     if (token && user) {
         state.token = token;
-        state.user = JSON.parse(user);
         
         try {
-            const currentUser = await api.get('/api/user/me');
-            state.user = currentUser;
-            await initializeApp();
+            // Parse user data from storage
+            const savedUser = JSON.parse(user);
+            state.user = savedUser;
             
-            // Request notification permission after successful login
-            if ('Notification' in window && Notification.permission === 'default') {
-                requestNotificationPermission();
+            // Try to validate token with server
+            try {
+                const currentUser = await api.get('/api/user/me');
+                state.user = currentUser;
+                // Update storage with latest user data
+                saveToStorage('user', JSON.stringify(currentUser));
+                await initializeApp();
+                
+                // Request notification permission after successful login
+                if ('Notification' in window && Notification.permission === 'default') {
+                    requestNotificationPermission();
+                }
+            } catch (error) {
+                // Token validation failed - might be expired or user doesn't exist (database reset)
+                console.warn('Token validation failed:', error.message, 'Status:', error.status);
+                
+                // Check error status code
+                if (error.status === 401 || error.message.includes('Invalid token') || error.message.includes('No token provided')) {
+                    // Token is invalid or expired - clear and show login
+                    removeFromStorage('token');
+                    removeFromStorage('user');
+                    state.token = null;
+                    state.user = null;
+                    showToast('Session expired. Please sign in again.', true);
+                } else if (error.status === 404 || error.message.includes('User not found')) {
+                    // User doesn't exist (database might have been reset)
+                    removeFromStorage('token');
+                    removeFromStorage('user');
+                    state.token = null;
+                    state.user = null;
+                    showToast('Account not found. The server database may have been reset. Please sign up again.', true);
+                } else {
+                    // Network error or server error - try to continue with cached user data
+                    console.log('Using cached user data due to network/server error:', error.message);
+                    try {
+                        await initializeApp();
+                        showToast('Connected using cached data. Some features may be limited.', false);
+                    } catch (initError) {
+                        // Can't initialize - clear auth and show login
+                        removeFromStorage('token');
+                        removeFromStorage('user');
+                        state.token = null;
+                        state.user = null;
+                        showToast('Unable to connect. Please sign in again.', true);
+                    }
+                }
             }
-        } catch (error) {
-            localStorage.removeItem('token');
-            localStorage.removeItem('user');
+        } catch (parseError) {
+            // Invalid user data in storage
+            console.error('Failed to parse saved user data:', parseError);
+            removeFromStorage('token');
+            removeFromStorage('user');
             state.token = null;
             state.user = null;
         }
